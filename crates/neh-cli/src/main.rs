@@ -182,7 +182,11 @@ fn cmd_init(models_root: PathBuf) -> Result<()> {
          # [[projects]]\n\
          # name = \"my-app\"\n\
          # root = \"/abs/path/to/repo\"\n\
-         # include = [\"src\", \"server\"]\n"
+         # include = [\"src\", \"server\"]\n\n\
+         # Optional, helps coding agents call the MCP tool:\n\
+         # [mcp]\n\
+         # default_project = \"my-app\"   # search_code uses this when 'project' is omitted\n\
+         # tool_description = \"\"          # override the built-in search_code description\n"
     );
     let path = config::config_path()?;
     if let Some(p) = path.parent() {

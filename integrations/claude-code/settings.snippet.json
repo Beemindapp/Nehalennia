@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABSOLUTE/PATH/TO/nehalennia/integrations/claude-code/prefer-neha.py"
+          }
+        ]
+      }
+    ]
+  }
+}

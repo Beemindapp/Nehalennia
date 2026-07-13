@@ -240,6 +240,59 @@ systemctl --user enable --now neha-daemon
 - `neha mcp` — stateless. Loads models once per process (lazily), opens each project
   index from disk per search. No warm index, no watcher.
 
+## Making neha your default code search
+
+neha is an MCP server, not a replacement for your agent's built-in search backend. That
+backend is not swappable, so the game is steering: getting the agent to reach for
+`search_code` on its own. There is no single switch that guarantees it, so I ship a dial
+instead. Pick a level; each one stacks on the ones below it.
+
+| Level | What happens | Install | `NEHA_PREFER_MODE` |
+|-------|--------------|---------|--------------------|
+| 0 | Registered; the agent chooses freely | the MCP server entry (`connect`) | n/a |
+| 1 | Soft nudge in the rules file | + `CLAUDE.snippet.md` into your `CLAUDE.md` | n/a |
+| 2 | Steering tool description | nothing; built in, tune via `[mcp]` | n/a |
+| 3 | Reminder fires on meaning-like greps | + the hook, wired in `settings.json` | `nudge` |
+| 4 | Meaning-like greps are blocked, redirected to neha | + the same hook | `block` |
+
+Levels 0 to 2 are soft: the model can ignore them. Levels 3 and 4 are enforced by a
+Claude Code hook. Everything for levels 3 and 4 lives in `integrations/claude-code/`
+(the hook `prefer-neha.py`, the `settings.json` snippet, and the `CLAUDE.md` snippet).
+Set the mode with an environment variable; the default is `nudge`:
+
+```
+export NEHA_PREFER_MODE=block   # off | nudge | block
+```
+
+### Two server-side knobs (config.toml)
+
+Both live under an optional `[mcp]` table and apply to every transport:
+
+```toml
+[mcp]
+default_project = "my-app"   # search_code uses this when the agent omits `project`
+tool_description = ""         # override the built-in steering description
+```
+
+`default_project` is the highest-leverage setting here. Without it, a `search_code` call
+that omits `project` fails, and that failure is the top reason an agent abandons neha and
+falls back to grep. With it set (or with exactly one project registered), neha also drops
+`project` from the tool's required arguments, so the agent can call it with just a query.
+
+### Honest limits
+
+- The daemon reads config once at startup. After you edit `[mcp]`, restart it: `pkill -f
+  'neha daemon'` (the next `connect` respawns it), or restart your systemd user service.
+- The hook only sees the `Grep` tool. A `grep` or `rg` run through `Bash` is not
+  intercepted. Level 4 is a strong nudge, not a sandbox.
+- Blunt alternative to the hook: deny or ask on `Grep` in permissions (`"permissions": {
+  "ask": ["Grep"] }`). That forces the issue but also blocks legitimate symbol greps, so I
+  do not recommend it. Meaning-search and grep are complements, not rivals.
+
+For Cursor, Windsurf, Cline, Zed, and any other MCP client, see
+[integrations/other-harnesses.md](integrations/other-harnesses.md). Levels 1 and 2 port
+everywhere; levels 3 and 4 are Claude Code only.
+
 ## Freshness and trust
 
 - Incremental: `neha index` hashes each file (blake3) and re-embeds only what changed,
@@ -290,7 +343,7 @@ connection against one shared warm state.
 Code is dual-licensed under MIT or Apache-2.0, at your option. Model weights are
 downloaded separately and carry their own licenses (see the table above).
 
-## Status: beta (v0.1.0)
+## Status: beta (v0.2.0)
 
 I built this for my own stack and have only run it on my own machine so far, so treat the
 platform and performance notes as unverified elsewhere. If you hit a rough edge or a

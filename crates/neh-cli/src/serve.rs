@@ -1,5 +1,5 @@
 use crate::config::{Config, Project};
-use crate::mcp::{Searcher, load_engine, serve_loop, serve_stdio};
+use crate::mcp::{Searcher, ServerMeta, load_engine, serve_loop, serve_stdio};
 use crate::walk;
 use anyhow::{Result, anyhow};
 use neh_core::SearchHit;
@@ -26,9 +26,10 @@ struct WarmState {
 
 pub fn run() -> Result<()> {
     let cfg = Config::load()?;
+    let meta = ServerMeta::from_config(&cfg);
     let state = build_warm(&cfg)?;
     eprintln!("[serve] warm (stdio), {} project(s)", state.projects.len());
-    serve_stdio(&WarmSearcher(state))
+    serve_stdio(&WarmSearcher(state), &meta)
 }
 
 pub fn run_daemon() -> Result<()> {
@@ -46,6 +47,7 @@ pub fn run_daemon() -> Result<()> {
     }
 
     let state = build_warm(&cfg)?;
+    let meta = Arc::new(ServerMeta::from_config(&cfg));
     let listener = UnixListener::bind(&sock).map_err(|e| anyhow!("bind {sock:?}: {e}"))?;
     eprintln!(
         "[daemon] listening on {sock:?}, {} project(s) warm",
@@ -58,13 +60,14 @@ pub fn run_daemon() -> Result<()> {
             Err(_) => continue,
         };
         let state = state.clone();
+        let meta = meta.clone();
         std::thread::spawn(move || {
             let rd = match stream.try_clone() {
                 Ok(s) => std::io::BufReader::new(s),
                 Err(_) => return,
             };
 
-            let _ = serve_loop(rd, stream, &WarmSearcher(state));
+            let _ = serve_loop(rd, stream, &WarmSearcher(state), &meta);
         });
     }
     Ok(())

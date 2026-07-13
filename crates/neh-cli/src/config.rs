@@ -7,6 +7,16 @@ pub struct Config {
     pub models: Models,
     #[serde(default)]
     pub projects: Vec<Project>,
+    #[serde(default)]
+    pub mcp: Mcp,
+}
+
+#[derive(Debug, Deserialize, Serialize, Default)]
+pub struct Mcp {
+    #[serde(default)]
+    pub default_project: Option<String>,
+    #[serde(default)]
+    pub tool_description: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -83,4 +93,25 @@ pub fn embed_dim(embed_dir: &Path) -> usize {
         .and_then(|v| v.get("hidden_size").and_then(|h| h.as_u64()))
         .map(|h| h as usize)
         .unwrap_or(384)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_without_mcp_table() {
+        let src = "[models]\nembed_dir = \"/tmp/m\"\n";
+        let cfg: Config = toml::from_str(src).unwrap();
+        assert!(cfg.mcp.default_project.is_none());
+        assert!(cfg.mcp.tool_description.is_none());
+        assert!(cfg.projects.is_empty());
+    }
+
+    #[test]
+    fn parses_mcp_table() {
+        let src = "[models]\nembed_dir = \"/tmp/m\"\n[mcp]\ndefault_project = \"x\"\n";
+        let cfg: Config = toml::from_str(src).unwrap();
+        assert_eq!(cfg.mcp.default_project.as_deref(), Some("x"));
+    }
 }
