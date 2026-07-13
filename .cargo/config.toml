@@ -1,0 +1,3 @@
+# Throttle the build so it never saturates the machine.
+[build]
+jobs = 4

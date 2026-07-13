@@ -1,0 +1,12 @@
+[package]
+name = "neh-store"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+neh-core.workspace = true
+rusqlite = { version = "0.40", features = ["bundled"] }
+usearch = "2.25"

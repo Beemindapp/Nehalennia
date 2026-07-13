@@ -1,0 +1,28 @@
+/target
+/models
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.usearch
+
+# Environment and secrets (never commit)
+.env
+.env.*
+*.pem
+*.key
+id_ed25519*
+id_rsa*
+*_ed25519
+*.p12
+*.pfx
+
+# Local tooling / editor
+.claude/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS cruft
+.DS_Store
+Thumbs.db

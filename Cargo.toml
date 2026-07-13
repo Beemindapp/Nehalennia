@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/neh-core", "crates/neh-embed", "crates/neh-store", "crates/neh-cli"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/AutismLLM/Nehalennia"
+rust-version = "1.88"
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+neh-core = { path = "crates/neh-core" }
+neh-embed = { path = "crates/neh-embed" }
+neh-store = { path = "crates/neh-store" }
+
+# No LTO: thin-LTO linking of the C++ deps (usearch) spikes memory. Keep it light.
+[profile.release]
+lto = false
