@@ -290,7 +290,11 @@ connection against one shared warm state.
 Code is dual-licensed under MIT or Apache-2.0, at your option. Model weights are
 downloaded separately and carry their own licenses (see the table above).
 
-## Status
+## Status: beta (v0.1.0)
 
-Early, and so far exercised only on the author's own machine. Treat the platform and
+Beta, and so far exercised only on the author's own machine. Treat the platform and
 performance notes as unverified elsewhere. Bug reports and portability fixes are welcome.
+
+Versioning: `0.MINOR.PATCH` during beta. A meaningful update or a big fix bumps the
+minor (0.1.0, then 0.2.0, and so on); small patches bump the last digit. The `0.` major
+stays until a stable 1.0.
