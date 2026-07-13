@@ -74,10 +74,10 @@ predictable.
 None of this claims to be the best tool in the abstract. The choices are pragmatic,
 not dogmatic.
 
-- Rust, because the project this grew out of is Rust from frontend to backend, and one
-  language across the whole stack is worth more than picking the theoretically ideal
-  tool per component. The design is not Rust-specific; if your stack is Go or Python,
-  the same shape maps over cleanly.
+- Rust, because the product I grew this out of is Rust from frontend to backend, and I
+  get more from one language across the whole stack than from picking the theoretically
+  ideal tool per component. The design is not Rust-specific; if your stack is Go or
+  Python, the same shape maps over cleanly.
 - usearch (HNSW) for vectors, because it does incremental insert and delete without
   rebuilding the index, which fits the watch-and-update model. It is one reasonable
   choice, not a verdict. The whole thing could just as well run on SQLite alone (for
@@ -292,9 +292,10 @@ downloaded separately and carry their own licenses (see the table above).
 
 ## Status: beta (v0.1.0)
 
-Beta, and so far exercised only on the author's own machine. Treat the platform and
-performance notes as unverified elsewhere. Bug reports and portability fixes are welcome.
+I built this for my own stack and have only run it on my own machine so far, so treat the
+platform and performance notes as unverified elsewhere. If you hit a rough edge or a
+portability problem, open an issue. I want the reports.
 
-Versioning: `0.MINOR.PATCH` during beta. A meaningful update or a big fix bumps the
-minor (0.1.0, then 0.2.0, and so on); small patches bump the last digit. The `0.` major
-stays until a stable 1.0.
+Versioning: `0.MINOR.PATCH` while it is beta. A meaningful update or a big fix bumps the
+minor (0.1.0, then 0.2.0, and so on); a small patch bumps the last digit. The `0.` major
+stays until I ship a stable 1.0.
