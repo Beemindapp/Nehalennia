@@ -10,7 +10,7 @@ This tool does the small version of that: it guides you to where the code lives.
 
 ## What it is, and what it is not
 
-It is a finder. A query returns ranked pointers (`path:start-end`). You, or an LLM
+It is a finder. A query returns ranked pointers (`path:start-end`). You, or a coding
 agent over MCP, open the pointed-at file and read the real code. Your files are the
 only source of truth, so the index never goes stale in content.
 
@@ -20,41 +20,34 @@ the product, and they stay on disk on your machine.
 
 It is not a framework. It does one thing.
 
-## Not a classic RAG
+## Pointers, not pasted text
 
-Classic retrieval-augmented generation chunks your files, embeds the chunks, and at
-query time pastes the retrieved chunk text into a model's context so it can generate
-an answer. The retrieved text is the payload the model reads.
+Many retrieval tools chunk your files, embed the chunks, and at query time hand back the
+chunk text itself as the answer. The caller then works from a copy that may already be
+out of date or cut off mid-function.
 
 Nehalennia does not do that. It chunks and embeds only to build an index of where
-things are. A query returns locations, not text. The agent opens the current file and
-reads the real code itself. The chunk text is used purely to rank candidates
-internally; it is never the answer and never stuffed into a prompt.
+things are. A query returns locations, not text, and the caller opens the current file
+and reads the real code. The chunk text is used only to rank candidates internally.
 
-So the honest label is a semantic locator, "grep by meaning": the retrieval half,
-without the context-stuffing generation half. That is deliberate, and it sidesteps the
-usual RAG failure modes: stale snippets served as truth, hallucination from a truncated
-chunk, and bloated context. The model always reads the live file, never a copy.
+So the honest label is a semantic locator, "grep by meaning". It avoids the usual
+failure modes of handing out copies: stale snippets served as truth, answers built on a
+truncated chunk, and bloated output. The reader always sees the live file.
 
-## Why meaning fits an LLM
+## Why search by meaning
 
-An LLM does not think in exact strings. It works in meaning: it turns everything into
-vectors of meaning and reasons over intent expressed in language, not over identifiers
-or line numbers. An agent asking "where do we validate the session token" is
-expressing intent, and it usually does not know the function is called `check_jwt`.
+A question about code is usually about intent: "where do we validate the session
+token". Whoever asks often does not know the function is called `check_jwt`. Keyword
+search needs that name up front, which is the very thing being looked for.
 
-Searching by meaning speaks that same language. The query and the code are compared in
-the same space of meaning the model already uses, so intent finds the implementation
-even when the words differ. Keyword search cannot: it needs you to already know the
-identifier you are looking for, which is the very thing the agent is trying to find.
-
-That is why by-meaning search is the natural front door for an agent. Exact-symbol
-search still matters for names you already know, so Nehalennia keeps a lexical index
-next to the semantic one and fuses both. Meaning leads, keywords confirm.
+Nehalennia embeds the query and every chunk into the same vector space, so the intent
+finds the implementation even when the words differ. Exact names still matter when you
+know them, so it keeps a keyword index (SQLite FTS5) next to the vector index and fuses
+both. Meaning narrows the search, keywords confirm.
 
 ## A helper, not a replacement
 
-Nehalennia is a supportive tool. It sits next to the search an agent already has (grep,
+Nehalennia is a supportive tool. It sits next to the search a coding agent already has (grep,
 glob, reading files) and helps it get to the right place faster. It does not replace
 any of it, and it should not try to.
 
@@ -325,8 +318,9 @@ extension event could host the same nudge.
 
 - Incremental: `neha index` hashes each file (blake3) and re-embeds only what changed,
   pruning chunks for files that vanished.
-- `neha watch` and `neha serve` re-index settled edits (debounced ~2s), so the index
-  tracks the working tree.
+- `neha daemon`, `neha serve` and `neha watch` re-index settled edits (debounced ~2s):
+  a new file is indexed within seconds and a deleted one is pruned, and the index on
+  disk is saved after every update.
 - A result whose file changed since indexing comes back flagged `[STALE]`, so an agent
   knows a pointer may be off and can confirm it.
 - The index records the model and parameters it was built with, and refuses to run on
@@ -348,7 +342,9 @@ Non-UTF-8 files are skipped, which keeps it language-agnostic while avoiding bin
 
 Inference is deliberately throttled: ONNX threads default to 2, batches are small,
 sequence length is capped. Indexing a few hundred files peaks around 2 GB RAM and
-about 2 cores. It opens no network ports and uses the CPU only; there is no GPU path,
+about 2 cores. A warm search through the daemon takes about 1.5 s with the
+reranker (top 16 candidates) and about 0.5 s without it, measured on a 1,300-file
+project on a 16-thread server CPU. It opens no network ports and uses the CPU only; there is no GPU path,
 and it does not need one for models this small. Do not run a full `cargo build` and an
 index at the same time on a laptop; either alone is gentle, together they can saturate
 the machine.
