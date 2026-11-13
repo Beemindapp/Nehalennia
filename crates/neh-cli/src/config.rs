@@ -44,6 +44,8 @@ pub struct Project {
     pub root: PathBuf,
     #[serde(default)]
     pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 impl Config {
@@ -69,6 +71,15 @@ pub fn config_path() -> Result<PathBuf> {
 
 pub fn data_dir() -> Result<PathBuf> {
     Ok(project_dirs()?.data_dir().to_path_buf())
+}
+
+pub fn existing_project_paths(name: &str) -> Result<(PathBuf, PathBuf)> {
+    let d = data_dir()?.join(name);
+    let meta = d.join("meta.sqlite");
+    if !meta.exists() {
+        anyhow::bail!("project {name:?} has no index yet; run `neha index {name}` first");
+    }
+    Ok((meta, d.join("vectors.usearch")))
 }
 
 pub fn project_paths(name: &str) -> Result<(PathBuf, PathBuf)> {

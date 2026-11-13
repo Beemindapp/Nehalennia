@@ -52,6 +52,21 @@ That is why by-meaning search is the natural front door for an agent. Exact-symb
 search still matters for names you already know, so Nehalennia keeps a lexical index
 next to the semantic one and fuses both. Meaning leads, keywords confirm.
 
+## A helper, not a replacement
+
+Nehalennia is a supportive tool. It sits next to the search an agent already has (grep,
+glob, reading files) and helps it get to the right place faster. It does not replace
+any of it, and it should not try to.
+
+The intended loop uses both, and two tool calls for one lookup is fine:
+
+1. Ask neha by meaning: "where do we check that a member may see an area".
+2. Open the pointed-at files, or grep for the names you just learned, to confirm.
+
+Meaning finds the neighborhood; grep and reading confirm the address. An agent that
+knows the exact identifier can skip straight to grep. Nothing here is about one tool
+beating the other.
+
 ## Opinionated on purpose
 
 Nehalennia makes the choices so you do not have to. One sensible default per decision,
@@ -209,10 +224,20 @@ So N sessions cost N trivial shims + ONE warm index, not N × 2 GB. Point the cl
 ```json
 {
   "mcpServers": {
-    "nehalennia": { "command": "/abs/path/to/neha", "args": ["connect"] }
+    "nehalennia": { "command": "/abs/path/to/neha", "args": ["connect"], "alwaysLoad": true }
   }
 }
 ```
+
+Both Claude Code and Pi hide MCP tools from the model by default (Claude Code defers them
+behind tool search; Pi's default exposure is `codemode`). A hidden tool cannot be picked
+at the moment the agent decides how to search, so make neha visible:
+
+- Claude Code: `"alwaysLoad": true` on the server entry, as above. neha also marks
+  `search_code` with `_meta["anthropic/alwaysLoad"]` and sends server `instructions`, so it
+  stays findable even if you leave this out.
+- Pi (1.0+, native MCP): in `~/.pi/agent/mcp.json`, add `"exposure": "direct"` to the entry.
+  See [integrations/other-harnesses.md](integrations/other-harnesses.md).
 
 Run the daemon as a user service so it is always up:
 
@@ -240,12 +265,14 @@ systemctl --user enable --now neha-daemon
 - `neha mcp` — stateless. Loads models once per process (lazily), opens each project
   index from disk per search. No warm index, no watcher.
 
-## Making neha your default code search
+## Getting agents to reach for neha
 
-neha is an MCP server, not a replacement for your agent's built-in search backend. That
-backend is not swappable, so the game is steering: getting the agent to reach for
-`search_code` on its own. There is no single switch that guarantees it, so I ship a dial
-instead. Pick a level; each one stacks on the ones below it.
+neha is an MCP server that works alongside your agent's built-in search, not instead of
+it. The game is steering: getting the agent to reach for `search_code` on its own when it
+is looking for something by meaning, while grep stays fully available. There is no single
+switch that guarantees it, so I ship a dial instead. Pick a level; each one stacks on the
+ones below it. Level 3 is where I stop: it reminds the agent that neha exists without
+taking grep away. Level 4 exists for experiments, not as the goal.
 
 | Level | What happens | Install | `NEHA_PREFER_MODE` |
 |-------|--------------|---------|--------------------|
@@ -289,9 +316,10 @@ falls back to grep. With it set (or with exactly one project registered), neha a
   "ask": ["Grep"] }`). That forces the issue but also blocks legitimate symbol greps, so I
   do not recommend it. Meaning-search and grep are complements, not rivals.
 
-For Cursor, Windsurf, Cline, Zed, and any other MCP client, see
+For Pi, Cursor, Windsurf, Cline, Zed, and any other MCP client, see
 [integrations/other-harnesses.md](integrations/other-harnesses.md). Levels 1 and 2 port
-everywhere; levels 3 and 4 are Claude Code only.
+everywhere; the shipped hook for level 3 is Claude Code only, though Pi's `tool_call`
+extension event could host the same nudge.
 
 ## Freshness and trust
 
@@ -307,10 +335,14 @@ everywhere; levels 3 and 4 are Claude Code only.
 
 ## What gets indexed
 
-`.gitignore` is honored by default. A `.codefinderignore` (same syntax) adds
-per-project excludes. Built-in skips: `third_party/ vendor/ node_modules/ target/
-dist/ build/ .git/`, lockfiles, minified files, and binaries. Non-UTF-8 files are
-skipped, which keeps it language-agnostic while avoiding binaries.
+`.gitignore` is honored by default. Add excludes without touching the repo with
+`exclude = ["scraped/", "*.snap"]` (gitignore-style globs) on a `[[projects]]` entry, or
+drop a `.nehaignore` (same syntax; the older `.codefinderignore` still works) into the
+tree. Built-in skips: `third_party/ vendor/ node_modules/ target/ dist/ build/ testdata/
+.git/`, lockfiles, minified files, binaries, files over 1 MB, and generated code (files
+whose header says `Code generated ... DO NOT EDIT` or `@generated`, plus `*.pb.go`,
+`*_pb2.py`). Generated code is skipped so a search lands on the source it came from.
+Non-UTF-8 files are skipped, which keeps it language-agnostic while avoiding binaries.
 
 ## Resource use
 
@@ -343,7 +375,7 @@ connection against one shared warm state.
 Code is dual-licensed under MIT or Apache-2.0, at your option. Model weights are
 downloaded separately and carry their own licenses (see the table above).
 
-## Status: beta (v0.2.0)
+## Status: beta (v0.2.1)
 
 I built this for my own stack and have only run it on my own machine so far, so treat the
 platform and performance notes as unverified elsewhere. If you hit a rough edge or a

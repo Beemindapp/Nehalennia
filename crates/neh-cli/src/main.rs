@@ -182,13 +182,19 @@ fn cmd_init(models_root: PathBuf) -> Result<()> {
          # [[projects]]\n\
          # name = \"my-app\"\n\
          # root = \"/abs/path/to/repo\"\n\
-         # include = [\"src\", \"server\"]\n\n\
+         # include = [\"src\", \"server\"]\n\
+         # exclude = [\"scraped/\", \"*.snap\"]   # gitignore-style globs, on top of .gitignore\n\n\
          # Optional, helps coding agents call the MCP tool:\n\
          # [mcp]\n\
          # default_project = \"my-app\"   # search_code uses this when 'project' is omitted\n\
          # tool_description = \"\"          # override the built-in search_code description\n"
     );
     let path = config::config_path()?;
+    if path.exists() {
+        return Err(anyhow!(
+            "{path:?} already exists; edit it, or delete it first to regenerate"
+        ));
+    }
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -208,6 +214,7 @@ fn resolve_project(
             name: name.to_string(),
             root,
             include,
+            exclude: Vec::new(),
         }),
         None => cfg
             .find_project(name)
@@ -243,12 +250,17 @@ fn index_pass(
     vstore: &mut UsearchStore,
     chunk_cfg: &ChunkConfig,
 ) -> Result<IndexSummary> {
-    let files = walk::walk(&project.root, &project.include);
+    if !project.root.is_dir() {
+        return Err(anyhow!(
+            "project root {:?} is not a directory; refusing to index (would prune everything)",
+            project.root
+        ));
+    }
+    let files = walk::walk(&project.root, &project.include, &project.exclude);
     let mut seen: HashSet<String> = HashSet::new();
     let mut s = IndexSummary::default();
 
     for f in &files {
-        seen.insert(f.rel.clone());
         let content = match std::fs::read_to_string(&f.abs) {
             Ok(c) => c,
             Err(_) => continue,
@@ -256,6 +268,7 @@ fn index_pass(
         if content.trim().is_empty() {
             continue;
         }
+        seen.insert(f.rel.clone());
         let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
         match index_file(
             &f.rel, &f.usecase, &f.lang, &content, &hash, embedder, vstore, mstore, chunk_cfg,
@@ -313,6 +326,7 @@ fn cmd_watch(name: String, root: Option<PathBuf>, include: Vec<String>) -> Resul
     let (embedder, dim) = open_embedder(&cfg)?;
     let (meta_path, vec_path) = config::project_paths(&project.name)?;
     let mstore = SqliteStore::open(&meta_path)?;
+    check_fingerprint(&mstore, &cfg, dim)?;
     let mut vstore = UsearchStore::open(&vec_path, dim)?;
     let chunk_cfg = ChunkConfig::default();
 
@@ -371,7 +385,7 @@ fn cmd_search(
 ) -> Result<()> {
     let cfg = Config::load()?;
     let (embedder, dim) = open_embedder(&cfg)?;
-    let (meta_path, vec_path) = config::project_paths(&project)?;
+    let (meta_path, vec_path) = config::existing_project_paths(&project)?;
     let mstore = SqliteStore::open(&meta_path)?;
     check_fingerprint(&mstore, &cfg, dim)?;
     let vstore = UsearchStore::open(&vec_path, dim)?;
@@ -449,7 +463,7 @@ fn cmd_stats(project: Option<String>) -> Result<()> {
         return Ok(());
     }
     for name in names {
-        let (meta_path, _) = config::project_paths(&name)?;
+        let (meta_path, _) = config::existing_project_paths(&name)?;
         let stats = SqliteStore::open(&meta_path)?.stats()?;
         println!("{name}: {} chunks / {} files", stats.chunks, stats.files);
     }

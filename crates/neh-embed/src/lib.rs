@@ -9,6 +9,7 @@ use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 const EMBED_BATCH: usize = 16;
 const RERANK_BATCH: usize = 8;
 const MAX_TOKENS: usize = 512;
+const RERANK_MAX_TOKENS: usize = 256;
 
 fn build_session(onnx: &Path, threads: usize) -> Result<Session> {
     let threads = threads.max(1);
@@ -190,7 +191,7 @@ impl OnnxReranker {
             .ok_or_else(|| anyhow!("no reranker onnx in {onnx_dir:?}"))?;
         let session = build_session(&onnx, threads)?;
         let (has_token_type, output_name) = input_names(&session);
-        let tokenizer = load_tokenizer(dir, MAX_TOKENS)?;
+        let tokenizer = load_tokenizer(dir, RERANK_MAX_TOKENS)?;
         Ok(Self {
             session: Mutex::new(session),
             tokenizer,

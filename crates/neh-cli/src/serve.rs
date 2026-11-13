@@ -86,7 +86,10 @@ fn build_warm(cfg: &Config) -> Result<Arc<WarmState>> {
     for p in &cfg.projects {
         let (meta_path, vec_path) = crate::config::project_paths(&p.name)?;
         let mstore = SqliteStore::open(&meta_path)?;
-        crate::check_fingerprint(&mstore, cfg, dim)?;
+        if let Err(e) = crate::check_fingerprint(&mstore, cfg, dim) {
+            eprintln!("[serve] skipping project {}: {e:#}", p.name);
+            continue;
+        }
         let vstore = UsearchStore::open(&vec_path, dim)?;
         projects.insert(
             p.name.clone(),
@@ -204,11 +207,17 @@ fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkC
         (g.project.clone(), stored)
     };
 
-    let files = walk::walk(&project.root, &project.include);
+    if !project.root.is_dir() {
+        eprintln!(
+            "[serve] {}: root {:?} missing, skipping reindex",
+            project.name, project.root
+        );
+        return;
+    }
+    let files = walk::walk(&project.root, &project.include, &project.exclude);
     let mut seen: HashSet<String> = HashSet::new();
     let mut prepared = Vec::new();
     for f in &files {
-        seen.insert(f.rel.clone());
         let content = match std::fs::read_to_string(&f.abs) {
             Ok(c) => c,
             Err(_) => continue,
@@ -216,6 +225,7 @@ fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkC
         if content.trim().is_empty() {
             continue;
         }
+        seen.insert(f.rel.clone());
         let hash = blake3::hash(content.as_bytes()).to_hex().to_string();
         if stored.get(&f.rel).map(String::as_str) == Some(hash.as_str()) {
             continue;

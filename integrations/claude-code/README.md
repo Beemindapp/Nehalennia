@@ -2,7 +2,7 @@
 
 A step-by-step walkthrough for wiring neha into Claude Code, from just registering it
 (level 0) up to enforcing it on grep (level 4). Do only as many steps as the enforcement
-level you want from the [main README](../../README.md#making-neha-your-default-code-search).
+level you want from the [main README](../../README.md#getting-agents-to-reach-for-neha).
 
 Everything below uses an absolute path to the `neha` binary. Replace
 `/ABS/PATH/TO/neha` with your real path (`nehalennia/target/release/neha`).

@@ -8,8 +8,8 @@ META = set("[](){}.*+?|^$\\/")
 
 NUDGE = (
     "This grep pattern reads like a natural-language query. neha's search_code MCP tool "
-    "searches by meaning and returns ranked file:line pointers; prefer it when you do not "
-    "already know the exact identifier or file."
+    "finds code by meaning and returns ranked file:line pointers. Consider calling it too, "
+    "alongside this grep, when you do not know the exact identifier or file yet."
 )
 DENY = (
     "This looks like a search by meaning, so it was routed to neha. Call the search_code "

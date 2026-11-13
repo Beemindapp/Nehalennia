@@ -10,15 +10,23 @@ use std::sync::Mutex;
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
-const DEFAULT_TOOL_DESCRIPTION: &str = "Semantic (\"by meaning\") code search over an indexed project. \
-    Returns ranked file:line pointers, never the code itself; open the pointed-at file to read it. \
-    Prefer this over keyword or grep search whenever you do not already know the exact identifier or \
-    file name: describe in natural language what the code does, and it finds where it lives.";
+const DEFAULT_TOOL_DESCRIPTION: &str = "Find code by meaning: describe in plain words what the code does \
+    (\"where do we check that a member may see an area\") and get ranked file:line pointers, never the \
+    code itself. Use it alongside grep, not instead of it: reach for it when you do not know the exact \
+    identifier or file yet, then open the files or grep the names it surfaces to confirm. Calling both \
+    is normal.";
+
+const SERVER_INSTRUCTIONS: &str = "nehalennia is a local semantic code locator for this machine's \
+    projects. Use its search_code tool when looking for where something is implemented and the exact \
+    identifier or file name is not known yet (\"where is X handled\", \"which code does Y\"). It returns \
+    file:line pointers only; read the files, and use grep for exact names. It helps grep, it does not \
+    replace it.";
 
 pub struct ServerMeta {
     pub tool_description: String,
     pub default_project: Option<String>,
     pub project_names: Vec<String>,
+    pub project_roots: Vec<String>,
 }
 
 impl ServerMeta {
@@ -31,7 +39,19 @@ impl ServerMeta {
                 .unwrap_or_else(|| DEFAULT_TOOL_DESCRIPTION.to_string()),
             default_project: cfg.mcp.default_project.clone(),
             project_names: cfg.projects.iter().map(|p| p.name.clone()).collect(),
+            project_roots: cfg
+                .projects
+                .iter()
+                .map(|p| p.root.to_string_lossy().to_string())
+                .collect(),
         }
+    }
+
+    fn root_of(&self, name: &str) -> Option<&str> {
+        self.project_names
+            .iter()
+            .position(|n| n == name)
+            .map(|i| self.project_roots[i].as_str())
     }
 
     fn has_default(&self) -> bool {
@@ -117,7 +137,7 @@ impl Searcher for StatelessSearcher {
             *guard = Some(load_engine(&self.cfg)?);
         }
         let e = guard.as_ref().unwrap();
-        let (meta_path, vec_path) = config::project_paths(project)?;
+        let (meta_path, vec_path) = config::existing_project_paths(project)?;
         let mstore = SqliteStore::open(&meta_path)?;
         crate::check_fingerprint(&mstore, &self.cfg, e.dim)?;
         let vstore = UsearchStore::open(&vec_path, e.dim)?;
@@ -189,7 +209,8 @@ fn dispatch(
         "initialize" => Ok(json!({
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "nehalennia", "version": env!("CARGO_PKG_VERSION")}
+            "serverInfo": {"name": "nehalennia", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": SERVER_INSTRUCTIONS
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": [tool_schema(meta)]})),
@@ -219,12 +240,14 @@ fn tool_schema(meta: &ServerMeta) -> Value {
     json!({
         "name": "search_code",
         "description": meta.tool_description,
+        "annotations": {"readOnlyHint": true, "openWorldHint": false},
+        "_meta": {"anthropic/alwaysLoad": true},
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Natural-language description of the code you want to locate."},
                 "project": {"type": "string", "description": project_desc},
-                "k": {"type": "integer", "description": "Max results (default 8)."},
+                "k": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Max results (default 8, max 32)."},
                 "usecase": {"type": "string", "enum": ["code", "tests", "config", "docs"], "description": "Optional filter."}
             },
             "required": required
@@ -246,21 +269,43 @@ fn tools_call(params: Option<&Value>, searcher: &dyn Searcher, meta: &ServerMeta
         .get("query")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow!("'query' is required"))?;
-    let project = meta
-        .resolve(args.get("project").and_then(|v| v.as_str()))
-        .ok_or_else(|| {
-            anyhow!(
-                "'project' is required (no default configured); available: {}",
-                meta.project_names.join(", ")
-            )
-        })?;
-    let k = args.get("k").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+    let available = meta.project_names.join(", ");
+    let project = match meta.resolve(args.get("project").and_then(|v| v.as_str())) {
+        Some(p) => p,
+        None => {
+            return Ok(tool_error(format!(
+                "'project' is required (no default configured); available: {available}"
+            )));
+        }
+    };
+    let Some(root) = meta.root_of(&project) else {
+        return Ok(tool_error(format!(
+            "unknown project {project:?}; available: {available}"
+        )));
+    };
+    let k = args
+        .get("k")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(8)
+        .clamp(1, 32) as usize;
     let usecase = args.get("usecase").and_then(|v| v.as_str());
 
-    let hits = searcher.search(query, &project, k, usecase)?;
-    Ok(
-        json!({"content": [{"type": "text", "text": format_hits(query, &project, &hits)}], "isError": false}),
-    )
+    match searcher.search(query, &project, k, usecase) {
+        Ok(hits) => {
+            let text = format!(
+                "project: {project}  root: {root}\n{}",
+                format_hits(query, &project, &hits)
+            );
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": false}))
+        }
+        Err(e) => Ok(tool_error(format!(
+            "search failed in project {project:?}: {e:#}"
+        ))),
+    }
+}
+
+fn tool_error(msg: String) -> Value {
+    json!({"content": [{"type": "text", "text": msg}], "isError": true})
 }
 
 pub(crate) fn format_hits(query: &str, project: &str, hits: &[SearchHit]) -> String {
@@ -292,6 +337,7 @@ mod tests {
             tool_description: DEFAULT_TOOL_DESCRIPTION.to_string(),
             default_project: default.map(|s| s.to_string()),
             project_names: names.iter().map(|s| s.to_string()).collect(),
+            project_roots: names.iter().map(|s| format!("/r/{s}")).collect(),
         }
     }
 
@@ -320,6 +366,38 @@ mod tests {
         let m = meta(None, &["a", "b"]);
         assert!(!m.has_default());
         assert_eq!(m.resolve(None), None);
+    }
+
+    struct Never;
+    impl Searcher for Never {
+        fn search(&self, _: &str, _: &str, _: usize, _: Option<&str>) -> Result<Vec<SearchHit>> {
+            Err(anyhow!("index missing"))
+        }
+    }
+
+    #[test]
+    fn unknown_project_is_a_tool_error() {
+        let m = meta(None, &["alpha"]);
+        let r = tools_call(
+            Some(&json!({"name": "search_code", "arguments": {"query": "x", "project": "nope"}})),
+            &Never,
+            &m,
+        )
+        .unwrap();
+        assert_eq!(r["isError"], true);
+        assert!(r["content"][0]["text"].as_str().unwrap().contains("alpha"));
+    }
+
+    #[test]
+    fn search_failure_is_a_tool_error() {
+        let m = meta(None, &["alpha"]);
+        let r = tools_call(
+            Some(&json!({"name": "search_code", "arguments": {"query": "x"}})),
+            &Never,
+            &m,
+        )
+        .unwrap();
+        assert_eq!(r["isError"], true);
     }
 
     #[test]

@@ -52,7 +52,7 @@ pub struct Retrieval<'a> {
 }
 
 const RRF_K: f32 = 60.0;
-const RERANK_CAP: usize = 32;
+const RERANK_CAP: usize = 16;
 
 pub fn search_hybrid(
     r: &Retrieval,
@@ -125,7 +125,7 @@ pub fn search_hybrid(
             let mut hits: Vec<SearchHit> = recs
                 .into_iter()
                 .map(|rec| {
-                    let s = fused_score.get(&rec.chunk_id).copied().unwrap_or(0.0);
+                    let s = fused_score.get(&rec.chunk_id).copied().unwrap_or(0.0) * RRF_K / 2.0;
                     hit(rec, s)
                 })
                 .collect();
