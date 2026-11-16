@@ -8,6 +8,21 @@ Named after Nehalennia, a Germanic goddess worshipped by North Sea seafarers and
 merchants, who watched over travelers and brought them safely to their destination.
 This tool does the small version of that: it guides you to where the code lives.
 
+## Quick start
+
+```
+git clone https://github.com/Beemindapp/Nehalennia.git && cd Nehalennia
+cargo build --release                      # binary at target/release/neha
+./target/release/neha models pull granite-embed --models-root ./models
+./target/release/neha init --models-root ./models
+# add a [[projects]] entry to ~/.config/nehalennia/config.toml (see Configure)
+./target/release/neha index my-app
+./target/release/neha search "where do we validate the auth token" --project my-app
+```
+
+That is the whole loop: build, pull a model, register a project, index, ask. The
+sections below explain each step and how to hand it to a coding agent.
+
 ## What it is, and what it is not
 
 It is a finder. A query returns ranked pointers (`path:start-end`). You, or a coding
@@ -119,15 +134,18 @@ search:  embed query + FTS5 lexical -> fuse (RRF) -> cross-encoder rerank
 
 ## Install
 
-Requires a recent stable Rust toolchain.
+Requires stable Rust 1.88 or newer (edition 2024). `rust-toolchain.toml` pins the
+stable channel, so `rustup` picks it up on its own.
 
 ```
-git clone <repo> && cd nehalennia
+git clone https://github.com/Beemindapp/Nehalennia.git && cd Nehalennia
 cargo build --release
 # binary at target/release/neha
 ```
 
-The first build downloads the ONNX Runtime binary once (network needed once).
+The first build downloads the ONNX Runtime binary once (network needed once). The build
+is capped at 4 parallel jobs in `.cargo/config.toml` so it never takes over the machine;
+raise it there if you have cores to spare.
 
 ## Models
 
@@ -192,11 +210,33 @@ Output is ripgrep-shaped, agent-parseable and clickable:
 
 Paths are relative to the project root, so they match what your editor and agent see.
 
+All commands at a glance (`neha <command> --help` for the flags):
+
+| Command | What it does |
+| --- | --- |
+| `init` | write a starter config pointing at your models |
+| `models pull <name>` | download a recommended model (`granite-embed`, `jina-rerank`) |
+| `index <project>` | build or update a project's index (only changed files re-embed) |
+| `search "<query>"` | ranked `path:start-end` pointers |
+| `watch <project>` | keep one index fresh while you work |
+| `stats` | what is indexed, per project |
+| `compact <project>` | rebuild the vector index from stored chunks |
+| `daemon` | one shared warm process for every MCP client (recommended) |
+| `connect` | thin stdio shim to the daemon; this is what an agent launches |
+| `serve` | warm MCP server bound to one client's stdio |
+| `mcp` | stateless MCP server, loads from disk per search |
+
 ## MCP (for coding agents)
 
 Nehalennia speaks MCP over stdio and exposes one tool, `search_code`. It takes
 `query`, `project`, optional `k` and `usecase`, and returns a ranked list of
-`path:line` pointers as text. The agent then opens the pointed-at file.
+`path:line` pointers as text. The agent then opens the pointed-at file. The first line
+names the project and its absolute root, so the agent can resolve the relative paths:
+
+```
+project: my-app  root: /abs/path/to/repo
+0.94  src/auth/session.rs:42-70  pub fn verify_token(...)
+```
 
 ### Shared daemon (recommended)
 
@@ -344,8 +384,8 @@ Inference is deliberately throttled: ONNX threads default to 2, batches are smal
 sequence length is capped. Indexing a few hundred files peaks around 2 GB RAM and
 about 2 cores. A warm search through the daemon takes about 1.5 s with the
 reranker (top 16 candidates) and about 0.5 s without it, measured on a 1,300-file
-project on a 16-thread server CPU. It opens no network ports and uses the CPU only; there is no GPU path,
-and it does not need one for models this small. Do not run a full `cargo build` and an
+project on a 16-thread server CPU. It opens no network ports and uses the CPU only;
+there is no GPU path, and it does not need one for models this small. Do not run a full `cargo build` and an
 index at the same time on a laptop; either alone is gentle, together they can saturate
 the machine.
 
@@ -375,7 +415,8 @@ downloaded separately and carry their own licenses (see the table above).
 
 I built this for my own stack and have only run it on my own machine so far, so treat the
 platform and performance notes as unverified elsewhere. If you hit a rough edge or a
-portability problem, open an issue. I want the reports.
+portability problem, [open an issue](https://github.com/Beemindapp/Nehalennia/issues).
+I want the reports. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 Versioning: `0.MINOR.PATCH` while it is beta. A meaningful update or a big fix bumps the
 minor (0.1.0, then 0.2.0, and so on); a small patch bumps the last digit. The `0.` major

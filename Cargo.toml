@@ -6,7 +6,7 @@ members = ["crates/neh-core", "crates/neh-embed", "crates/neh-store", "crates/ne
 edition = "2024"
 version = "0.2.1"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/AutismLLM/Nehalennia"
+repository = "https://github.com/Beemindapp/Nehalennia"
 rust-version = "1.88"
 
 [workspace.dependencies]
