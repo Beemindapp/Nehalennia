@@ -10,7 +10,13 @@ use neh_core::{MetaStore, VectorStore};
 use neh_embed::{OnnxEmbedder, OnnxReranker};
 use neh_store::{SqliteStore, UsearchStore};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
+
+/// Longest a search waits for the project lock before it reports the index as busy.
+/// The lock is only held for a short commit, so anything longer means something is wrong
+/// and an error beats a client hanging until its own timeout.
+const INDEX_WAIT: Duration = Duration::from_secs(20);
 
 struct ProjectStores {
     project: Project,
@@ -22,6 +28,8 @@ struct WarmState {
     embedder: OnnxEmbedder,
     reranker: Option<OnnxReranker>,
     projects: HashMap<String, Arc<Mutex<ProjectStores>>>,
+    /// One gate per project so the watcher and an on-demand reindex never index twice.
+    gates: HashMap<String, Arc<Mutex<()>>>,
 }
 
 pub fn run() -> Result<()> {
@@ -37,6 +45,20 @@ pub fn run_daemon() -> Result<()> {
 
     let cfg = Config::load()?;
     let sock = crate::config::socket_path()?;
+
+    // Own the data dir before touching a socket or an index. Two daemons used to be able to
+    // start together, unlink each other's socket and write the same files; the loser could
+    // keep the project lock and never answer.
+    let _instance = match crate::config::InstanceLock::acquire()? {
+        Some(lock) => lock,
+        None => {
+            eprintln!(
+                "[daemon] another daemon holds the lock ({}); exiting",
+                crate::config::InstanceLock::holder_desc()
+            );
+            return Ok(());
+        }
+    };
 
     if sock.exists() {
         if UnixStream::connect(&sock).is_ok() {
@@ -104,19 +126,25 @@ fn build_warm(cfg: &Config) -> Result<Arc<WarmState>> {
     let state = Arc::new(WarmState {
         embedder: engine.embedder,
         reranker: engine.reranker,
+        gates: projects
+            .keys()
+            .map(|name| (name.clone(), Arc::new(Mutex::new(()))))
+            .collect(),
         projects,
     });
 
     for ps in state.projects.values() {
-        let st = state.clone();
-        let ps = ps.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = watch_project(st, ps) {
-                eprintln!("[warm] watcher stopped: {e}");
-            }
-        });
+        spawn_watcher(state.clone(), ps.clone());
     }
     Ok(state)
+}
+
+fn spawn_watcher(state: Arc<WarmState>, ps: Arc<Mutex<ProjectStores>>) {
+    std::thread::spawn(move || {
+        if let Err(e) = watch_project(state, ps) {
+            eprintln!("[warm] watcher stopped: {e}");
+        }
+    });
 }
 
 struct WarmSearcher(Arc<WarmState>);
@@ -134,7 +162,15 @@ impl Searcher for WarmSearcher {
             .projects
             .get(project)
             .ok_or_else(|| anyhow!("unknown project '{project}' (not in config)"))?;
-        let g = ps.lock().unwrap();
+        let started = Instant::now();
+        let g = lock_index(ps, project)?;
+        let waited = started.elapsed();
+        if waited > Duration::from_secs(5) {
+            eprintln!(
+                "[serve] warning: {project}: search waited {}ms for the index lock",
+                waited.as_millis()
+            );
+        }
         let retrieval = Retrieval {
             embedder: &self.0.embedder,
             reranker: self
@@ -151,6 +187,48 @@ impl Searcher for WarmSearcher {
         crate::mark_stale(&mut hits, &root);
         Ok(hits)
     }
+
+    /// On-demand reindex over the daemon socket, so `neha index` needs no second writer.
+    fn reindex(&self, project: &str) -> Result<String> {
+        let ps = self
+            .0
+            .projects
+            .get(project)
+            .ok_or_else(|| anyhow!("unknown project '{project}' (not in config)"))?;
+        Ok(reindex(&self.0, ps, &ChunkConfig::default()))
+    }
+}
+
+fn lock_now(ps: &Arc<Mutex<ProjectStores>>) -> MutexGuard<'_, ProjectStores> {
+    match ps.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Bounded wait for the project lock: a search reports "index busy" instead of hanging
+/// forever behind a wedged reindex.
+fn lock_index<'a>(
+    ps: &'a Arc<Mutex<ProjectStores>>,
+    project: &str,
+) -> Result<MutexGuard<'a, ProjectStores>> {
+    let deadline = Instant::now() + INDEX_WAIT;
+    loop {
+        match ps.try_lock() {
+            Ok(g) => return Ok(g),
+            Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(anyhow!(
+                        "index for {project:?} has been busy for {}s (reindex stuck?); \
+                         try again, or restart the daemon",
+                        INDEX_WAIT.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 fn watch_project(state: Arc<WarmState>, ps: Arc<Mutex<ProjectStores>>) -> Result<()> {
@@ -160,11 +238,10 @@ fn watch_project(state: Arc<WarmState>, ps: Arc<Mutex<ProjectStores>>) -> Result
     use std::time::Duration;
 
     let chunk_cfg = ChunkConfig::default();
-
-    reindex(&state, &ps, &chunk_cfg);
+    eprintln!("[serve] initial {}", reindex(&state, &ps, &chunk_cfg));
 
     let bases = {
-        let g = ps.lock().unwrap();
+        let g = lock_now(&ps);
         if g.project.include.is_empty() {
             vec![g.project.root.clone()]
         } else {
@@ -186,18 +263,25 @@ fn watch_project(state: Arc<WarmState>, ps: Arc<Mutex<ProjectStores>>) -> Result
     }
 
     for result in rx {
-        if let Ok(events) = result
-            && !events.is_empty()
-        {
-            reindex(&state, &ps, &chunk_cfg);
+        match result {
+            Ok(events) if !events.is_empty() => {
+                let report = reindex(&state, &ps, &chunk_cfg);
+                if report.contains(" updated: ") {
+                    eprintln!("[serve] {report}");
+                }
+            }
+            Ok(_) => {}
+            Err(errs) => eprintln!("[serve] watch errors: {errs:?}"),
         }
     }
     Ok(())
 }
 
-fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkConfig) {
+/// One incremental pass. Returns a one-line report; also used as the daemon's reindex
+/// reply, so the wording is user-facing.
+fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkConfig) -> String {
     let (project, stored) = {
-        let g = ps.lock().unwrap();
+        let g = lock_now(ps);
         let stored: HashMap<String, String> = g
             .mstore
             .all_files()
@@ -207,12 +291,26 @@ fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkC
         (g.project.clone(), stored)
     };
 
+    // The watcher and an on-demand reindex can fire at once; one pass is enough.
+    let gate = match state.gates.get(&project.name) {
+        Some(g) => g.clone(),
+        None => return format!("{}: no index gate", project.name),
+    };
+    let _gate = match gate.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::WouldBlock) => {
+            return format!("{}: reindex already running, skipped", project.name);
+        }
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+    };
+
+    let started = Instant::now();
+
     if !project.root.is_dir() {
-        eprintln!(
-            "[serve] {}: root {:?} missing, skipping reindex",
+        return format!(
+            "{}: root {:?} missing, skipping reindex",
             project.name, project.root
         );
-        return;
     }
     let files = walk::walk(&project.root, &project.include, &project.exclude);
     let mut seen: HashSet<String> = HashSet::new();
@@ -249,11 +347,16 @@ fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkC
         .cloned()
         .collect();
     if prepared.is_empty() && deleted.is_empty() {
-        return;
+        return format!(
+            "{}: up to date ({} files checked, {}ms)",
+            project.name,
+            files.len(),
+            started.elapsed().as_millis()
+        );
     }
 
     {
-        let mut g = ps.lock().unwrap();
+        let mut g = lock_now(ps);
         let g = &mut *g;
         for p in &prepared {
             if let Err(e) = commit_file(p, &mut g.vstore, &g.mstore) {
@@ -265,10 +368,12 @@ fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkC
         }
         let _ = g.vstore.save();
     }
-    eprintln!(
-        "[serve] {} updated: {} files, {} pruned",
+    format!(
+        "{} updated: {} files, {} pruned in {}ms ({} checked)",
         project.name,
         prepared.len(),
-        deleted.len()
-    );
+        deleted.len(),
+        started.elapsed().as_millis(),
+        files.len()
+    )
 }

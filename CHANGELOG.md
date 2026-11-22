@@ -3,6 +3,40 @@
 Versioning is `0.MINOR.PATCH` while in beta: a meaningful update or a big fix bumps the
 minor, a small fix bumps the patch. The `0.` major stays until a stable 1.0.
 
+## 0.2.3
+
+Small fix: one wedged daemon can no longer take every search down with it.
+
+### Fixed
+- One daemon per data dir, enforced with an exclusive lock on
+  `~/.local/share/nehalennia/neha.lock`. Checking "is the socket connectable" was not
+  atomic: two starters could unlink each other's socket, both open the same index files,
+  and the loser could sit holding the project lock while burning a core — every client
+  saw "neha is not available" until someone killed it by hand.
+- A search waits at most 20 s for the index lock and then answers
+  "index busy (reindex stuck?); try again" instead of hanging until the client's own
+  timeout. A search that waited more than 5 s logs a warning.
+- SQLite opens with `busy_timeout` (10 s), so a second writer waits instead of failing.
+- `neha index`, `neha watch` and `neha compact` take the same lock. With the daemon up,
+  `neha index` asks the daemon to reindex over the socket (new `reindex` request)
+  instead of opening a second writer on the same files.
+- The watcher runs at most one reindex per project at a time (an on-demand reindex and an
+  fs event no longer overlap) and logs each pass with its cost:
+  `[serve] <project> updated: N files, M pruned in Tms (K checked)`, so a stuck pass is
+  visible in the journal.
+
+### Changed
+- MSRV is 1.89 (`File::try_lock`).
+
+## 0.2.2
+
+Small fix.
+
+### Fixed
+- The daemon socket is always `~/.local/share/nehalennia/neha.sock`. It used to follow
+  `$XDG_RUNTIME_DIR`, so terminal sessions and services each started their own daemon,
+  and one of them could keep an old project list.
+
 ## 0.2.1
 
 Small update: neha as a helper next to grep, a leaner index, clearer errors.

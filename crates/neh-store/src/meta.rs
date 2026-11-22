@@ -38,6 +38,9 @@ pub struct SqliteStore {
 impl SqliteStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path).context("open sqlite")?;
+        // A second process (an old daemon, a one-shot index) can hold the write lock for a
+        // moment; wait for it instead of failing or retrying in a loop.
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL").ok();
         conn.execute_batch(SCHEMA).context("init schema")?;

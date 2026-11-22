@@ -134,7 +134,7 @@ search:  embed query + FTS5 lexical -> fuse (RRF) -> cross-encoder rerank
 
 ## Install
 
-Requires stable Rust 1.88 or newer (edition 2024). `rust-toolchain.toml` pins the
+Requires stable Rust 1.89 or newer (edition 2024). `rust-toolchain.toml` pins the
 stable channel, so `rustup` picks it up on its own.
 
 ```
@@ -146,6 +146,22 @@ cargo build --release
 The first build downloads the ONNX Runtime binary once (network needed once). The build
 is capped at 4 parallel jobs in `.cargo/config.toml` so it never takes over the machine;
 raise it there if you have cores to spare.
+
+Two build knobs matter on older distros:
+
+- usearch's SIMD kernels (`numkong`) need a C compiler that knows the `avx512fp16`
+  target attribute, so **gcc 12+ or clang 15+**. Ubuntu 22.04's default gcc 11 stops with
+  `attribute 'avx512fp16' argument 'target' is unknown`; build with
+  `CC=gcc-12 CXX=g++-12`.
+- To link an ONNX Runtime that is already installed instead of downloading a static one,
+  point the build at its `lib` directory and ask for dynamic linking:
+
+  ```
+  ORT_LIB_LOCATION=/opt/nehalennia/onnxruntime/lib ORT_PREFER_DYNAMIC_LINK=1 cargo build --release
+  ```
+
+  `libonnxruntime.so.1` is then resolved at run time (an `ld.so.conf.d` entry or
+  `LD_LIBRARY_PATH` for the service).
 
 ## Models
 
@@ -245,8 +261,14 @@ session at `neha serve` loads a full warm index (~2 GB) per session — N sessio
 N copies. Instead, run one shared daemon and connect thin shims to it:
 
 - `neha daemon` — one long-lived process holds the models + every project index
-  and listens on a local Unix socket (`$XDG_RUNTIME_DIR/nehalennia/neha.sock`, no
-  network port). Watches files and stays fresh.
+  and listens on a local Unix socket (`~/.local/share/nehalennia/neha.sock`, the same
+  path for every caller, no network port). Watches files and stays fresh. It reads
+  `config.toml` once at start: after adding a project, restart it (`pkill -f 'neha daemon'`;
+  the next `neha connect` starts a fresh one).
+  Exactly one daemon runs per data dir: it holds an exclusive lock on
+  `~/.local/share/nehalennia/neha.lock`, so a second start exits with a note instead of
+  fighting over the same files. `neha index` while the daemon is up forwards the request
+  to it and the daemon answers with what it reindexed.
 - `neha connect` — a featherweight stdio shim that loads no models; it forwards the
   MCP byte stream to the daemon and pipes replies back. If the daemon isn't up it
   spawns one (detached) and waits.

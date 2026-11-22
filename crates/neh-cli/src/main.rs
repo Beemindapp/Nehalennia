@@ -294,6 +294,26 @@ fn index_pass(
 fn cmd_index(name: String, root: Option<PathBuf>, include: Vec<String>) -> Result<()> {
     let cfg = Config::load()?;
     let project = resolve_project(&cfg, &name, root, include)?;
+
+    // While the daemon runs it owns the index, and it is also the only process that can
+    // write it safely. Forward the request instead of opening a second writer.
+    let _lock = match config::InstanceLock::acquire()? {
+        Some(lock) => lock,
+        None => {
+            return match crate::connect::request_reindex(&project.name)? {
+                Some(report) => {
+                    println!("{report}");
+                    Ok(())
+                }
+                None => Err(anyhow!(
+                    "another process holds the index ({}) and the daemon did not answer; \
+                     stop it (systemctl stop nehalennia) and retry",
+                    config::InstanceLock::holder_desc()
+                )),
+            };
+        }
+    };
+
     let (embedder, dim) = open_embedder(&cfg)?;
     let (meta_path, vec_path) = config::project_paths(&project.name)?;
     let mstore = SqliteStore::open(&meta_path)?;
@@ -323,6 +343,13 @@ fn cmd_watch(name: String, root: Option<PathBuf>, include: Vec<String>) -> Resul
 
     let cfg = Config::load()?;
     let project = resolve_project(&cfg, &name, root, include)?;
+    let _lock = config::InstanceLock::acquire()?.ok_or_else(|| {
+        anyhow!(
+            "the index is owned by another process ({}); the daemon already watches \
+             every project, so `neha watch` is not needed while it runs",
+            config::InstanceLock::holder_desc()
+        )
+    })?;
     let (embedder, dim) = open_embedder(&cfg)?;
     let (meta_path, vec_path) = config::project_paths(&project.name)?;
     let mstore = SqliteStore::open(&meta_path)?;
@@ -429,6 +456,13 @@ fn cmd_search(
 
 fn cmd_compact(name: String) -> Result<()> {
     let cfg = Config::load()?;
+    let _lock = config::InstanceLock::acquire()?.ok_or_else(|| {
+        anyhow!(
+            "the index is owned by another process ({}); stop the daemon first \
+             (systemctl stop nehalennia)",
+            config::InstanceLock::holder_desc()
+        )
+    })?;
     let (embedder, dim) = open_embedder(&cfg)?;
     let (meta_path, vec_path) = config::project_paths(&name)?;
     let mstore = SqliteStore::open(&meta_path)?;

@@ -4,10 +4,10 @@ members = ["crates/neh-core", "crates/neh-embed", "crates/neh-store", "crates/ne
 
 [workspace.package]
 edition = "2024"
-version = "0.2.1"
+version = "0.2.3"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Beemindapp/Nehalennia"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
 anyhow = "1"

@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow};
-use std::io;
+use std::io::{self, BufRead, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -27,6 +27,45 @@ pub fn run() -> Result<()> {
     let _ = write_side.shutdown(Shutdown::Write);
     let _ = pump.join();
     Ok(())
+}
+
+/// Ask the running daemon to reindex a project. `Ok(None)` means no daemon answered, so
+/// the caller may open the index itself.
+pub fn request_reindex(project: &str) -> Result<Option<String>> {
+    let sock = crate::config::socket_path()?;
+    let stream = match UnixStream::connect(&sock) {
+        Ok(s) => s,
+        Err(_) => return Ok(None),
+    };
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(1800)))?;
+
+    let mut writer = stream.try_clone().map_err(|e| anyhow!("clone socket: {e}"))?;
+    let req = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "reindex",
+        "params": {"project": project}
+    });
+    writeln!(writer, "{req}")?;
+    writer.flush()?;
+
+    let mut line = String::new();
+    std::io::BufReader::new(stream).read_line(&mut line)?;
+    if line.trim().is_empty() {
+        return Ok(None);
+    }
+    let reply: serde_json::Value = serde_json::from_str(line.trim())?;
+    if let Some(err) = reply.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("reindex failed");
+        return Err(anyhow!("daemon: {msg}"));
+    }
+    Ok(reply
+        .get("result")
+        .and_then(|r| r.get("report"))
+        .and_then(|r| r.as_str())
+        .map(str::to_string))
 }
 
 fn connect_or_spawn(sock: &Path) -> Result<UnixStream> {

@@ -82,6 +82,13 @@ pub trait Searcher {
         k: usize,
         usecase: Option<&str>,
     ) -> Result<Vec<SearchHit>>;
+
+    /// Reindex one project in place. Only the daemon can do this (it owns the index while
+    /// it runs), so `neha index` forwards to it instead of opening a second writer.
+    fn reindex(&self, project: &str) -> Result<String> {
+        let _ = project;
+        Err(anyhow!("this server cannot reindex; start the daemon"))
+    }
 }
 
 pub(crate) struct Engine {
@@ -215,6 +222,13 @@ fn dispatch(
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": [tool_schema(meta)]})),
         "tools/call" => tools_call(params, searcher, meta),
+        "reindex" => {
+            let project = params
+                .and_then(|p| p.get("project"))
+                .and_then(|p| p.as_str())
+                .ok_or_else(|| anyhow!("'project' is required"))?;
+            Ok(json!({"report": searcher.reindex(project)?}))
+        }
         _ => Err(anyhow!("method not found: {method}")),
     }
 }
