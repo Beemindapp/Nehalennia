@@ -3,6 +3,23 @@
 Versioning is `0.MINOR.PATCH` while in beta: a meaningful update or a big fix bumps the
 minor, a small fix bumps the patch. The `0.` major stays until a stable 1.0.
 
+## 0.2.4
+
+Big fix: the real reason searches kept answering "index busy (reindex stuck?)".
+
+### Fixed
+- usearch 2.25 leaves a tombstone in its key lookup table for every removed vector and
+  only clears them when the index is loaded. A daemon that ran for days filled the table
+  until no empty slot was left; the next `remove` then probed forever while holding the
+  project lock, and every search timed out after 20 s until a restart. The vector store
+  now rebuilds itself in memory (save to buffer, load into a fresh index) after
+  `max(64, size / 8)` removals, so the table never fills. A churn test that used to
+  hang now passes in about a second.
+  The 0.2.3 "loser burning a core" was most likely this same loop.
+- The daemon commits each file under its own short lock instead of the whole pass under
+  one, so searches run between commits of a large reindex. Commit, prune and save errors
+  are logged instead of dropped.
+
 ## 0.2.3
 
 Small fix: one wedged daemon can no longer take every search down with it.

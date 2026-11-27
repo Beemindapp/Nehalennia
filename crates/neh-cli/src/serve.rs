@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 /// Longest a search waits for the project lock before it reports the index as busy.
-/// The lock is only held for a short commit, so anything longer means something is wrong
+/// The lock is only held for one file's commit, so anything longer means something is wrong
 /// and an error beats a client hanging until its own timeout.
 const INDEX_WAIT: Duration = Duration::from_secs(20);
 
@@ -355,18 +355,23 @@ fn reindex(state: &WarmState, ps: &Arc<Mutex<ProjectStores>>, chunk_cfg: &ChunkC
         );
     }
 
-    {
+    // One lock per file, so searches slot in between commits of a big pass.
+    for p in &prepared {
         let mut g = lock_now(ps);
         let g = &mut *g;
-        for p in &prepared {
-            if let Err(e) = commit_file(p, &mut g.vstore, &g.mstore) {
-                eprintln!("[serve] commit {}: {e}", p.path);
-            }
+        if let Err(e) = commit_file(p, &mut g.vstore, &g.mstore) {
+            eprintln!("[serve] commit {}: {e}", p.path);
         }
-        for path in &deleted {
-            let _ = remove_file(path, &mut g.vstore, &g.mstore);
+    }
+    for path in &deleted {
+        let mut g = lock_now(ps);
+        let g = &mut *g;
+        if let Err(e) = remove_file(path, &mut g.vstore, &g.mstore) {
+            eprintln!("[serve] prune {path}: {e}");
         }
-        let _ = g.vstore.save();
+    }
+    if let Err(e) = lock_now(ps).vstore.save() {
+        eprintln!("[serve] save {}: {e}", project.name);
     }
     format!(
         "{} updated: {} files, {} pruned in {}ms ({} checked)",

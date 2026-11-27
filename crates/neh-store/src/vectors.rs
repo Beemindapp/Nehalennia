@@ -7,7 +7,14 @@ pub struct UsearchStore {
     index: Index,
     path: PathBuf,
     dim: usize,
+    removed_since_rebuild: usize,
 }
+
+/// usearch 2.25 never clears the tombstones `remove` leaves in its key lookup table while
+/// the index stays in memory. Once no empty slot is left, the next `remove` probes forever
+/// and holds the project lock with it. Loading rebuilds that table, so the store reloads
+/// itself from a buffer long before the tombstones can fill it.
+const REBUILD_MIN_REMOVALS: usize = 64;
 
 fn new_index(dim: usize) -> Result<Index> {
     let options = IndexOptions {
@@ -32,11 +39,31 @@ impl UsearchStore {
                 .load(path.to_str().ok_or_else(|| anyhow!("bad index path"))?)
                 .map_err(|e| anyhow!("usearch load: {e}"))?;
         }
-        Ok(Self { index, path, dim })
+        Ok(Self {
+            index,
+            path,
+            dim,
+            removed_since_rebuild: 0,
+        })
     }
 
     pub fn clear(&mut self) -> Result<()> {
         self.index = new_index(self.dim)?;
+        self.removed_since_rebuild = 0;
+        Ok(())
+    }
+
+    fn rebuild(&mut self) -> Result<()> {
+        let mut buf = vec![0u8; self.index.serialized_length()];
+        self.index
+            .save_to_buffer(&mut buf)
+            .map_err(|e| anyhow!("usearch save_to_buffer: {e}"))?;
+        let fresh = new_index(self.dim)?;
+        fresh
+            .load_from_buffer(&buf)
+            .map_err(|e| anyhow!("usearch load_from_buffer: {e}"))?;
+        self.index = fresh;
+        self.removed_since_rebuild = 0;
         Ok(())
     }
 
@@ -61,10 +88,15 @@ impl VectorStore for UsearchStore {
     }
 
     fn remove(&mut self, key: u64) -> Result<()> {
-        self.index
+        let removed = self
+            .index
             .remove(key)
-            .map(|_| ())
-            .map_err(|e| anyhow!("usearch remove: {e}"))
+            .map_err(|e| anyhow!("usearch remove: {e}"))?;
+        self.removed_since_rebuild += removed;
+        if self.removed_since_rebuild >= REBUILD_MIN_REMOVALS.max(self.index.size() / 8) {
+            self.rebuild()?;
+        }
+        Ok(())
     }
 
     fn search(&self, vector: &[f32], k: usize) -> Result<Vec<(u64, f32)>> {
@@ -87,5 +119,27 @@ impl VectorStore for UsearchStore {
 
     fn len(&self) -> usize {
         self.index.size()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn churn_never_wedges_remove() {
+        let path = std::env::temp_dir().join(format!("neh-churn-{}.usearch", std::process::id()));
+        let mut s = UsearchStore::open(&path, 4).unwrap();
+        let live = 200u64;
+        for k in 0..live {
+            s.add(k, &[k as f32, 1.0, 2.0, 3.0]).unwrap();
+        }
+        for k in live..live + 50_000 {
+            s.remove(k - live).unwrap();
+            s.add(k, &[k as f32, 1.0, 2.0, 3.0]).unwrap();
+        }
+        assert_eq!(s.len(), live as usize);
+        let hits = s.search(&[49_999.0 + live as f32, 1.0, 2.0, 3.0], 1).unwrap();
+        assert_eq!(hits.len(), 1);
     }
 }
