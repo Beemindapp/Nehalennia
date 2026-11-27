@@ -3,6 +3,22 @@
 Versioning is `0.MINOR.PATCH` while in beta: a meaningful update or a big fix bumps the
 minor, a small fix bumps the patch. The `0.` major stays until a stable 1.0.
 
+## 0.2.5
+
+Small fix: parallel searches wait their turn instead of failing.
+
+### Fixed
+- A daemon search held the project lock while it embedded the query and reranked, about
+  a second each. Twenty agents searching at once queued on that lock and the last five
+  failed with "index busy for 20s". The lock now covers only the vector and text lookup;
+  embedding and reranking run outside it. Load test on the beemind index: 20 and 40
+  parallel searches, all answered (was 15 of 20).
+
+### Added
+- `churn_real_index` (ignored) runs 200,000 adds and removes on a copy of a real
+  index: `NEH_CHURN_INDEX=<copy> NEH_CHURN_DIM=384 cargo test -p neh-store --release
+  -- --ignored`. On the beemind index it finishes in about 4 minutes.
+
 ## 0.2.4
 
 Big fix: the real reason searches kept answering "index busy (reindex stuck?)".

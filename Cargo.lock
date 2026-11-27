@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "neh-cli"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "neh-core"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "serde",
@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "neh-embed"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "neh-core",
@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "neh-store"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "neh-core",

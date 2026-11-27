@@ -5,7 +5,7 @@ use anyhow::{Result, anyhow};
 use neh_core::SearchHit;
 use neh_core::chunker::ChunkConfig;
 use neh_core::index::{commit_file, prepare_file, remove_file};
-use neh_core::search::{Retrieval, search_hybrid};
+use neh_core::search::{embed_query, gather, rank};
 use neh_core::{MetaStore, VectorStore};
 use neh_embed::{OnnxEmbedder, OnnxReranker};
 use neh_store::{SqliteStore, UsearchStore};
@@ -162,6 +162,9 @@ impl Searcher for WarmSearcher {
             .projects
             .get(project)
             .ok_or_else(|| anyhow!("unknown project '{project}' (not in config)"))?;
+        // Embed before and rerank after the lock: those are the slow steps, and holding the
+        // lock through them made parallel searches queue until the last ones timed out.
+        let qv = embed_query(&self.0.embedder, query)?;
         let started = Instant::now();
         let g = lock_index(ps, project)?;
         let waited = started.elapsed();
@@ -171,19 +174,15 @@ impl Searcher for WarmSearcher {
                 waited.as_millis()
             );
         }
-        let retrieval = Retrieval {
-            embedder: &self.0.embedder,
-            reranker: self
-                .0
-                .reranker
-                .as_ref()
-                .map(|r| r as &dyn neh_core::Reranker),
-            vstore: &g.vstore,
-            mstore: &g.mstore,
-        };
-        let mut hits = search_hybrid(&retrieval, query, k, usecase)?;
+        let candidates = gather(&g.vstore, &g.mstore, Some(&qv), query, k, usecase)?;
         let root = g.project.root.clone();
         drop(g);
+        let reranker = self
+            .0
+            .reranker
+            .as_ref()
+            .map(|r| r as &dyn neh_core::Reranker);
+        let mut hits = rank(reranker, query, candidates, k)?;
         crate::mark_stale(&mut hits, &root);
         Ok(hits)
     }

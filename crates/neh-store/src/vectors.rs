@@ -139,7 +139,37 @@ mod tests {
             s.add(k, &[k as f32, 1.0, 2.0, 3.0]).unwrap();
         }
         assert_eq!(s.len(), live as usize);
-        let hits = s.search(&[49_999.0 + live as f32, 1.0, 2.0, 3.0], 1).unwrap();
+        let hits = s
+            .search(&[49_999.0 + live as f32, 1.0, 2.0, 3.0], 1)
+            .unwrap();
         assert_eq!(hits.len(), 1);
+    }
+
+    #[test]
+    #[ignore = "needs NEH_CHURN_INDEX=<copy of a real vectors.usearch> and NEH_CHURN_DIM"]
+    fn churn_real_index() {
+        let path = std::env::var("NEH_CHURN_INDEX").unwrap();
+        let dim: usize = std::env::var("NEH_CHURN_DIM").unwrap().parse().unwrap();
+        let rounds: u64 = std::env::var("NEH_CHURN_ROUNDS")
+            .map(|r| r.parse().unwrap())
+            .unwrap_or(200_000);
+        let mut s = UsearchStore::open(&path, dim).unwrap();
+        let before = s.len();
+        let base = 1u64 << 40;
+        let v: Vec<f32> = (0..dim).map(|i| i as f32).collect();
+        let started = std::time::Instant::now();
+        for k in 0..rounds {
+            s.add(base + k, &v).unwrap();
+            if k >= 500 {
+                s.remove(base + k - 500).unwrap();
+            }
+        }
+        eprintln!(
+            "{rounds} adds + {} removes on {before} vectors in {:?}",
+            rounds - 500,
+            started.elapsed()
+        );
+        assert_eq!(s.len(), before + 500);
+        assert_eq!(s.search(&v, 1).unwrap().len(), 1);
     }
 }
